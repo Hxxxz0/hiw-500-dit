@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lerobot_policy_hiw500_dit"
+version = "0.1.0"
+description = "Oracle Persistent-Conditioned Multi-Task DiT on HIW-500 (offline training/validation/action-generation)."
+requires-python = ">=3.12"
+# NOTE: lerobot (allenai fork @24017e96) + torch are installed separately into the same venv
+# (see README / scripts/_install_env.sh). We intentionally do NOT pin them here so this editable
+# install never fights the pre-installed lerobot[multi_task_dit].
+dependencies = []
+
+# Distribution name starts with `lerobot_policy_` so lerobot's register_third_party_plugins()
+# auto-imports the same-named module at `lerobot-train` startup (see import_utils.py:213),
+# triggering @PreTrainedConfig.register_subclass for the Phase-3 subclass policy.
+
+[tool.setuptools.packages.find]
+include = ["lerobot_policy_hiw500_dit*"]

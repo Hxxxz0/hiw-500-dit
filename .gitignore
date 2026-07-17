@@ -1,0 +1,15 @@
+# envs / build
+.venv/
+*.egg-info/
+__pycache__/
+*.pyc
+.python-version
+
+# training artifacts (huge / generated)
+outputs/
+*.log
+
+# dataset-derived language content (rebuild with scripts/build_lang_sidecar.py)
+artifacts/lang_sidecar/
+
+# keep artifacts/split/*.json (plain episode indices, defines the experiment)
