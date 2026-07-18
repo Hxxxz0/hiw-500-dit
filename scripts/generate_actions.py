@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Offline action generation for one episode: rolling chunk prediction vs GT.
+"""Offline action generation for one episode: tiled INDEPENDENT teacher-forced chunks vs GT.
 
 Loads a checkpoint, tiles an episode into non-overlapping n_action_steps windows,
-predicts a (n_action_steps, 21) chunk at each window, concatenates into a full
-predicted action trajectory, compares to the recorded (GT) actions, saves arrays
-(.npz) and a per-dimension pred-vs-GT plot (.png). No robot, no server.
+predicts a (n_action_steps, 21) chunk INDEPENDENTLY at each window (teacher-forced from
+the recorded observation — NOT a deployment rollout; no feedback), concatenates into a
+full predicted trajectory, compares to the recorded (GT) actions, saves arrays (.npz) and
+a per-dimension pred-vs-GT plot (.png). No robot, no server.
+For a deployment-faithful open-loop rollout + comparison video, use scripts/eval_open_loop.py.
 
 Run:
   python scripts/generate_actions.py \
