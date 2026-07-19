@@ -8,10 +8,11 @@ run_full_training() {
   export HIW_SUBTASK_DROPOUT="${HIW_SUBTASK_DROPOUT:-0.1}"   # persistent only; ignored for global
   export HIW_SPLIT_ROLE=train
 
-  local GPUS="${GPUS:-0,2,3,4,5,6}"          # avoid GPU7 (user) and GPU1 (busy)
-  local NPROC="${NPROC:-6}"
+  : "${MA2_ROOT:?set MA2_ROOT to the prepared HIW-500-MA2 dataset}"
+  local GPUS="${GPUS:-0}"
+  local NPROC="${NPROC:-1}"
   local STEPS="${STEPS:-400000}"
-  local BSZ="${BSZ:-16}"                      # per-GPU; effective = BSZ * NPROC = 96
+  local BSZ="${BSZ:-16}"
 
   # --multi_gpu only makes sense for >1 process; single-GPU must omit it.
   local MULTI=""; [ "$NPROC" -gt 1 ] && MULTI="--multi_gpu"

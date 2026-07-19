@@ -23,10 +23,27 @@ BLOCKS = {
 }
 
 DIM_NAMES = (
-    ["base_vx", "base_vy", "base_vyaw", "torso_roll", "torso_pitch", "torso_yaw", "height"]
-    + [f"L_ee_{a}" for a in ("x", "y", "z", "rx", "ry", "rz")]
-    + [f"R_ee_{a}" for a in ("x", "y", "z", "rx", "ry", "rz")]
-    + ["L_grip", "R_grip"]
+    "base_vx",
+    "base_vy",
+    "base_vyaw",
+    "torso_roll",
+    "torso_pitch",
+    "torso_yaw",
+    "height",
+    "left_ee_x",
+    "left_ee_y",
+    "left_ee_z",
+    "left_ee_roll",
+    "left_ee_pitch",
+    "left_ee_yaw",
+    "right_ee_x",
+    "right_ee_y",
+    "right_ee_z",
+    "right_ee_roll",
+    "right_ee_pitch",
+    "right_ee_yaw",
+    "left_gripper_open",
+    "right_gripper_open",
 )
 
 
@@ -34,8 +51,10 @@ def compute_metrics(pred: np.ndarray, gt: np.ndarray) -> dict:
     """Return a JSON-able metrics dict for aligned physical trajectories ``(N, 21)``."""
     pred = np.asarray(pred, dtype=np.float64)
     gt = np.asarray(gt, dtype=np.float64)
-    if pred.shape != gt.shape or pred.ndim != 2:
-        raise ValueError(f"pred/gt must be equal 2-D arrays, got {pred.shape} and {gt.shape}")
+    if pred.shape != gt.shape or pred.ndim != 2 or pred.shape[1] != 21 or pred.shape[0] == 0:
+        raise ValueError(f"pred/gt must be equal non-empty (N,21) arrays, got {pred.shape} and {gt.shape}")
+    if not np.isfinite(pred).all() or not np.isfinite(gt).all():
+        raise ValueError("pred/gt contain NaN or inf")
 
     err = np.abs(pred - gt)
     sq = (pred - gt) ** 2

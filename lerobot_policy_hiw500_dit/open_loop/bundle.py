@@ -1,9 +1,9 @@
 """Sim-bundle export: hand the open-loop trajectories + recorded cameras to the sim renderer.
 
-The DiT policy runs in this project's venv (torch cu128 / lerobot fork); the gear-WBC G1
-MuJoCo renderer runs in the separate HIW-500 venv (mujoco 3.3.6 + molmo_spaces). The two
-environments cannot be merged, so this module writes a small **self-contained bundle** to
-disk that the sim-side ``render_action_pair.py`` consumes — no cross-venv import, no server.
+The DiT policy runs in this project's PyTorch/LeRobot environment; the gear-WBC G1
+MuJoCo renderer runs in the independent HIW-500 controller environment. This module
+writes a small **self-contained bundle** that ``hiw500-render-bundle`` consumes — no
+cross-environment imports or network service.
 
 Bundle layout (``<out_dir>/``)::
 
@@ -24,7 +24,10 @@ import os
 import numpy as np
 
 from .render import _H264Writer
+from .metrics import DIM_NAMES
 from .replay import CAMERA_ORDER
+
+SCHEMA_VERSION = 1
 
 # camera key -> bundle mp4 filename (order-independent lookup on both sides)
 _CAM_FILES = {
@@ -55,8 +58,17 @@ def write_sim_bundle(
     pred_traj = np.asarray(pred_traj, dtype=np.float32)
     gt_traj = np.asarray(gt_traj, dtype=np.float32)
     n = len(frames)
-    if not (pred_traj.shape[0] == gt_traj.shape[0] == n):
+    if n == 0:
+        raise ValueError("cannot write an empty sim bundle")
+    if pred_traj.shape != (n, 21) or gt_traj.shape != (n, 21):
         raise ValueError(f"length mismatch: frames={n}, pred={pred_traj.shape}, gt={gt_traj.shape}")
+    if not np.isfinite(pred_traj).all() or not np.isfinite(gt_traj).all():
+        raise ValueError("pred/gt trajectories contain NaN or inf")
+    if tuple(str(x) for x in dim_names) != tuple(DIM_NAMES):
+        raise ValueError("dim_names do not match the versioned 21-D bundle contract")
+    arm_joints = np.stack([fr.arm_joints for fr in frames]).astype(np.float32)
+    if arm_joints.shape != (n, 14) or not np.isfinite(arm_joints).all():
+        raise ValueError(f"gt_arm_joints must be finite (N,14), got {arm_joints.shape}")
     os.makedirs(out_dir, exist_ok=True)
 
     # --- recorded cameras -> one H.264 mp4 each, at native resolution ---
@@ -72,9 +84,10 @@ def write_sim_bundle(
     # --- trajectories + identity ---
     np.savez(
         os.path.join(out_dir, "actions.npz"),
+        schema_version=np.int32(SCHEMA_VERSION),
         pred=pred_traj,
         gt=gt_traj,
-        gt_arm_joints=np.stack([fr.arm_joints for fr in frames]).astype(np.float32),  # (N,14) recorded joints
+        gt_arm_joints=arm_joints,
         frame_indices=np.asarray([fr.frame_index for fr in frames], dtype=np.int32),
         timestamps=np.asarray([fr.timestamp for fr in frames], dtype=np.float32),
         replan_frames=np.asarray(replan_frames, dtype=np.int32),
@@ -85,17 +98,46 @@ def write_sim_bundle(
         replan_interval=np.int32(replan_interval),
     )
 
+    with open(os.path.join(out_dir, "bundle_manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "action_contract": {
+                    "shape": [n, 21],
+                    "dtype": "float32",
+                    "dim_names": list(DIM_NAMES),
+                    "ee_frame": "torso_link",
+                    "ee_rotation": "intrinsic_xyz_euler_radians",
+                    "gripper": "0=closed, 1=open",
+                },
+                "fps": int(fps),
+                "episode": int(episode),
+                "checkpoint_slug": checkpoint_slug,
+                "camera_files": list(_CAM_FILES.values()),
+            },
+            f,
+            indent=2,
+            ensure_ascii=False,
+        )
+        f.write("\n")
+
     # --- per-frame language (sim renderer shows the active sub-task in the info panel) ---
-    with open(os.path.join(out_dir, "language.jsonl"), "w") as f:
+    with open(os.path.join(out_dir, "language.jsonl"), "w", encoding="utf-8") as f:
         replan_set = set(int(x) for x in replan_frames)
         for t, fr in enumerate(frames):
-            f.write(json.dumps({
-                "frame_index": int(fr.frame_index),
-                "timestamp": round(float(fr.timestamp), 4),
-                "prompt": fr.prompt,
-                "global_task": fr.global_task,
-                "active_subtask": fr.active_subtask,
-                "replan": t in replan_set,
-            }, ensure_ascii=False) + "\n")
+            f.write(
+                json.dumps(
+                    {
+                        "frame_index": int(fr.frame_index),
+                        "timestamp": round(float(fr.timestamp), 4),
+                        "prompt": fr.prompt,
+                        "global_task": fr.global_task,
+                        "active_subtask": fr.active_subtask,
+                        "replan": t in replan_set,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
 
     return out_dir

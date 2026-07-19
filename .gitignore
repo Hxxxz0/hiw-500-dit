@@ -4,6 +4,13 @@
 __pycache__/
 *.pyc
 .python-version
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.efc_*
+.deps/
+.release/
 
 # training artifacts (huge / generated)
 outputs/

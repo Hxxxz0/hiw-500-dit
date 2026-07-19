@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-MA2_ROOT = os.environ.get("MA2_ROOT", "/mnt/workspace/Jensen/dataset/HIW-500-MA2")
+MA2_ROOT = os.environ.get("MA2_ROOT", "")
 SIDECAR_DIR = os.environ.get(
     "HIW_SIDECAR_DIR",
     os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar"),
@@ -29,6 +29,8 @@ def _shape(v):
 
 
 def main() -> None:
+    if not MA2_ROOT:
+        raise SystemExit("set MA2_ROOT to the prepared HIW-500-MA2 dataset")
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     print(f"loading LeRobotDataset(repo_id=HIW-500-MA2, root={MA2_ROOT}, episodes=[0,1]) ...")

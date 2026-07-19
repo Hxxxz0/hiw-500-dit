@@ -1,0 +1,14 @@
+HIW-500 DiT
+Copyright 2026 the project contributors
+
+This project uses the AllenAI fork of LeRobot, pinned to commit
+24017e960c39a24fe1b6ea6248522460fa5aa4b3. LeRobot is distributed under the
+Apache License 2.0.
+
+The policy architecture uses the OpenAI CLIP ViT-B/16 image and text encoder.
+The released checkpoint contains fine-tuned parameters initialized from that
+model; its origin and applicable terms are identified in the Hugging Face model
+card.
+
+HIW-500 data is maintained by BitRobot and is not distributed in this GitHub
+repository. Dataset files retain the license stated by the dataset publisher.

@@ -28,14 +28,17 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
+import av
 import torch
 
 from .lang_sidecar import LangSidecar, compose_text
 
 try:  # real base when lerobot is installed (always true in the project venv)
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    from lerobot.datasets.video_utils import FrameTimestampError
 except Exception:  # pragma: no cover
     LeRobotDataset = object  # type: ignore
+    FrameTimestampError = ValueError  # type: ignore
 
 WBC_KEY = "observation.state.wbc"
 STATE_KEY = "observation.state"
@@ -57,9 +60,9 @@ def _to_float(x) -> float:
 @dataclass
 class _LCState:
     sidecar: LangSidecar
-    mode: str                 # "global" | "persistent"
-    subtask_dropout: float    # prob of dropping the sub-task in persistent mode
-    aux: bool                 # Phase 3: attach observation.aux.* targets
+    mode: str  # "global" | "persistent"
+    subtask_dropout: float  # prob of dropping the sub-task in persistent mode
+    aux: bool  # Phase 3: attach observation.aux.* targets
     boundary_delta_frames: int
     state_remap_from: str | None  # e.g. "observation.state.wbc" -> observation.state, or None
 
@@ -70,20 +73,34 @@ class LanguageConditionedDataset(LeRobotDataset):
     _lc: _LCState
 
     def _robust_getitem(self, idx):
-        """Fetch a frame, retrying a neighbor on sporadic video-decode / FrameTimestamp
-        errors (some HIW frames have off-by-epsilon video timestamps). Essential for
-        long unattended runs where a single bad frame would otherwise kill training."""
+        """Retry nearby frames from the same episode on known video errors only.
+
+        The returned item may be a neighbor, so callers must use the returned
+        frame metadata rather than assuming it still represents ``idx``. We
+        never sample another episode: doing so can leak validation episodes into
+        training and can misalign a sim bundle's cameras, actions, and joints.
+        """
         n = len(self)
-        cur = idx
-        for k in range(_MAX_ITEM_RETRIES):
+        idx = int(idx)
+        target_ep = _to_int(self.hf_dataset[idx]["episode_index"])
+        candidates = [idx]
+        distance = 1
+        while len(candidates) < _MAX_ITEM_RETRIES and (idx - distance >= 0 or idx + distance < n):
+            for candidate in (idx - distance, idx + distance):
+                if 0 <= candidate < n and _to_int(self.hf_dataset[candidate]["episode_index"]) == target_ep:
+                    candidates.append(candidate)
+                    if len(candidates) >= _MAX_ITEM_RETRIES:
+                        break
+            distance += 1
+        last_error = None
+        for candidate in candidates:
             try:
-                return super().__getitem__(cur)
-            except Exception:
-                if k == _MAX_ITEM_RETRIES - 1:
-                    raise
-                cur = (cur - 1) if cur > 0 else (cur + 1)  # adjacent frame (same episode)
-                if k >= 3:
-                    cur = random.randrange(n)              # escape a bad region
+                return super().__getitem__(candidate)
+            except (FrameTimestampError, av.FFmpegError) as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError(f"no retry candidates available for dataset index {idx}")
 
     def __getitem__(self, idx):
         item = self._robust_getitem(idx)

@@ -42,9 +42,13 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-MA2_ROOT = os.environ.get("MA2_ROOT", "/mnt/workspace/Jensen/dataset/HIW-500-MA2")
-SIDECAR_DIR = os.environ.get("HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar"))
-SPLIT = os.environ.get("HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json"))
+MA2_ROOT = os.environ.get("MA2_ROOT", "")
+SIDECAR_DIR = os.environ.get(
+    "HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar")
+)
+SPLIT = os.environ.get(
+    "HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json")
+)
 
 BLOCKS = {"base": (0, 7), "left_arm": (7, 13), "right_arm": (13, 19), "gripper": (19, 21)}
 CAM_HEAD = "observation.images.head"
@@ -60,7 +64,7 @@ def _minmax_unnorm(x_norm, lo, hi):
 def _to_hwc_uint8(t: torch.Tensor) -> np.ndarray:
     """(C,H,W) float[0,1] or uint8 -> (H,W,3) uint8."""
     a = t.detach().cpu()
-    if a.ndim == 4:            # (n_obs,C,H,W) -> last obs frame
+    if a.ndim == 4:  # (n_obs,C,H,W) -> last obs frame
         a = a[-1]
     if a.dtype == torch.uint8:
         arr = a.permute(1, 2, 0).numpy()
@@ -84,9 +88,12 @@ def main() -> None:
     ap.add_argument("--num-steps", type=int, default=10, help="VLA flow-matching steps")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
+    if not MA2_ROOT:
+        ap.error("set MA2_ROOT to the prepared HIW-500-MA2 dataset")
 
     import requests
     import json_numpy
+
     json_numpy.patch()
 
     from lerobot.configs.policies import PreTrainedConfig
@@ -112,8 +119,14 @@ def main() -> None:
     cfg_p.pretrained_path = os.path.abspath(args.dit_persistent)
     meta = LeRobotDatasetMetadata("HIW-500-MA2", root=MA2_ROOT)
     dts = resolve_delta_timestamps(cfg_p, meta)
-    ds = LeRobotDataset("HIW-500-MA2", root=MA2_ROOT, episodes=val_eps,
-                        delta_timestamps=dts, video_backend="pyav", tolerance_s=0.02)
+    ds = LeRobotDataset(
+        "HIW-500-MA2",
+        root=MA2_ROOT,
+        episodes=val_eps,
+        delta_timestamps=dts,
+        video_backend="pyav",
+        tolerance_s=0.02,
+    )
     install_language_conditioning(ds, sidecar_dir=SIDECAR_DIR, mode="persistent", subtask_dropout=0.0)
 
     n_obs = cfg_p.n_obs_steps
@@ -124,15 +137,21 @@ def main() -> None:
     sidecar = LangSidecar.load(SIDECAR_DIR)
 
     policy_p = make_policy(cfg=cfg_p, ds_meta=ds.meta).eval()
-    pre_p, _ = make_pre_post_processors(policy_cfg=cfg_p, pretrained_path=cfg_p.pretrained_path,
-                                        preprocessor_overrides={"device_processor": {"device": device}})
+    pre_p, _ = make_pre_post_processors(
+        policy_cfg=cfg_p,
+        pretrained_path=cfg_p.pretrained_path,
+        preprocessor_overrides={"device_processor": {"device": device}},
+    )
     policy_g = pre_g = None
     if args.dit_global:
         cfg_g = PreTrainedConfig.from_pretrained(os.path.abspath(args.dit_global))
         cfg_g.pretrained_path = os.path.abspath(args.dit_global)
         policy_g = make_policy(cfg=cfg_g, ds_meta=ds.meta).eval()
-        pre_g, _ = make_pre_post_processors(policy_cfg=cfg_g, pretrained_path=cfg_g.pretrained_path,
-                                            preprocessor_overrides={"device_processor": {"device": device}})
+        pre_g, _ = make_pre_post_processors(
+            policy_cfg=cfg_g,
+            pretrained_path=cfg_g.pretrained_path,
+            preprocessor_overrides={"device_processor": {"device": device}},
+        )
 
     def dit_pred(policy, pre, item, text):
         it = dict(item)
@@ -144,12 +163,17 @@ def main() -> None:
         pb = pre(batch)
         with torch.no_grad():
             pred = policy._generate_actions(policy._prepare_batch(dict(pb)))  # (1,n_act,21) norm
-        return _minmax_unnorm(pred[0, :kmax].float().cpu().numpy(), lo, hi)     # (kmax,21) phys
+        return _minmax_unnorm(pred[0, :kmax].float().cpu().numpy(), lo, hi)  # (kmax,21) phys
 
     def molmobot_pred(head, lw, rw, instruction, state):
-        payload = {"head_cam": head, "left_wrist_cam": lw, "right_wrist_cam": rw,
-                   "instruction": instruction, "state": state.astype(np.float32),
-                   "num_steps": args.num_steps}
+        payload = {
+            "head_cam": head,
+            "left_wrist_cam": lw,
+            "right_wrist_cam": rw,
+            "instruction": instruction,
+            "state": state.astype(np.float32),
+            "num_steps": args.num_steps,
+        }
         r = requests.post(args.molmobot_url, data=json_numpy.dumps(payload), timeout=60)
         r.raise_for_status()
         out = json_numpy.loads(r.content.decode("utf-8"))
@@ -158,9 +182,13 @@ def main() -> None:
         return np.asarray(out["actions"], np.float32)  # (15,21) phys
 
     # accumulators: model -> K -> block -> [sum_l1, sum_mse, n]
-    agg = {m: {k: collections.defaultdict(lambda: [0.0, 0.0, 0]) for k in ks}
-           for m in ("molmobot", "dit_persist", "dit_global")}
-    by_task = {m: collections.defaultdict(lambda: [0.0, 0]) for m in ("molmobot", "dit_persist", "dit_global")}
+    agg = {
+        m: {k: collections.defaultdict(lambda: [0.0, 0.0, 0]) for k in ks}
+        for m in ("molmobot", "dit_persist", "dit_global")
+    }
+    by_task = {
+        m: collections.defaultdict(lambda: [0.0, 0]) for m in ("molmobot", "dit_persist", "dit_global")
+    }
     n_done = 0
 
     ei = np.asarray(ds.hf_dataset["episode_index"])
@@ -181,9 +209,11 @@ def main() -> None:
             ts = float(np.asarray(item["timestamp"]).flatten()[-1])
             g = sidecar.global_task.get(ep, "?")
             subtask = frame_contents([ts], sidecar.timeline.get(ep, []), g)[0]
-            gt = np.asarray(item[ACTION], np.float32)[start:start + kmax]  # (kmax,21) phys
+            gt = np.asarray(item[ACTION], np.float32)[start : start + kmax]  # (kmax,21) phys
 
-            head = _to_hwc_uint8(item[CAM_HEAD]); lw = _to_hwc_uint8(item[CAM_LW]); rw = _to_hwc_uint8(item[CAM_RW])
+            head = _to_hwc_uint8(item[CAM_HEAD])
+            lw = _to_hwc_uint8(item[CAM_LW])
+            rw = _to_hwc_uint8(item[CAM_RW])
             state = np.asarray(_last(item["observation.state"]), np.float32).reshape(-1)
 
             preds = {}
@@ -191,20 +221,28 @@ def main() -> None:
                 preds["molmobot"] = molmobot_pred(head, lw, rw, subtask, state)
             except Exception as exc:
                 print(f"  molmobot fail idx {gi}: {exc}")
-            preds["dit_persist"] = dit_pred(policy_p, pre_p, item, compose_text(g, subtask, with_subtask=True))
+            preds["dit_persist"] = dit_pred(
+                policy_p, pre_p, item, compose_text(g, subtask, with_subtask=True)
+            )
             if policy_g is not None:
-                preds["dit_global"] = dit_pred(policy_g, pre_g, item, compose_text(g, None, with_subtask=False))
+                preds["dit_global"] = dit_pred(
+                    policy_g, pre_g, item, compose_text(g, None, with_subtask=False)
+                )
 
             for m, pr in preds.items():
                 for k in ks:
                     kk = min(k, pr.shape[0], gt.shape[0])
-                    err = np.abs(pr[:kk] - gt[:kk]); sq = (pr[:kk] - gt[:kk]) ** 2
+                    err = np.abs(pr[:kk] - gt[:kk])
+                    sq = (pr[:kk] - gt[:kk]) ** 2
                     for name, (x, y) in BLOCKS.items():
                         agg[m][k][name][0] += float(err[:, x:y].mean())
                         agg[m][k][name][1] += float(sq[:, x:y].mean())
                         agg[m][k][name][2] += 1
-                    agg[m][k]["all"][0] += float(err.mean()); agg[m][k]["all"][1] += float(sq.mean()); agg[m][k]["all"][2] += 1
-                by_task[m][g][0] += float(np.abs(pr[:1] - gt[:1]).mean()); by_task[m][g][1] += 1
+                    agg[m][k]["all"][0] += float(err.mean())
+                    agg[m][k]["all"][1] += float(sq.mean())
+                    agg[m][k]["all"][2] += 1
+                by_task[m][g][0] += float(np.abs(pr[:1] - gt[:1]).mean())
+                by_task[m][g][1] += 1
             n_done += 1
         print(f"ep {val_eps[pos]}: cumulative {n_done} frames scored")
 
@@ -212,25 +250,38 @@ def main() -> None:
         s = agg[m][k][name]
         return (s[which] / s[2]) if s[2] else float("nan")
 
-    report = {"n_frames": n_done, "val_episodes": val_eps, "ks": ks,
-              "l1_by_model_block": {}, "mse_all_by_model": {}, "l1_first_action_by_task": {}}
+    report = {
+        "n_frames": n_done,
+        "val_episodes": val_eps,
+        "ks": ks,
+        "l1_by_model_block": {},
+        "mse_all_by_model": {},
+        "l1_first_action_by_task": {},
+    }
     print("\n" + "=" * 78)
     for k in ks:
         print(f"\n### horizon K={k}  (mean L1 in physical units, lower=better)")
         hdr = f"{'model':<13}" + "".join(f"{n:>11}" for n in list(BLOCKS) + ["ALL"])
-        print(hdr); print("-" * len(hdr))
+        print(hdr)
+        print("-" * len(hdr))
         for m in ("molmobot", "dit_persist", "dit_global"):
             if agg[m][k]["all"][2] == 0:
                 continue
-            row = f"{m:<13}" + "".join(f"{blk(m,k,n,0):>11.4f}" for n in list(BLOCKS) + ["all"])
+            row = f"{m:<13}" + "".join(f"{blk(m, k, n, 0):>11.4f}" for n in list(BLOCKS) + ["all"])
             print(row)
-            report["l1_by_model_block"].setdefault(str(k), {})[m] = {n: blk(m, k, n, 0) for n in list(BLOCKS) + ["all"]}
+            report["l1_by_model_block"].setdefault(str(k), {})[m] = {
+                n: blk(m, k, n, 0) for n in list(BLOCKS) + ["all"]
+            }
             report["mse_all_by_model"].setdefault(str(k), {})[m] = blk(m, k, "all", 1)
     print("\n### first-action L1 by global task")
     for m in ("molmobot", "dit_persist", "dit_global"):
-        report["l1_first_action_by_task"][m] = {g: (v[0] / v[1] if v[1] else None) for g, v in sorted(by_task[m].items())}
+        report["l1_first_action_by_task"][m] = {
+            g: (v[0] / v[1] if v[1] else None) for g, v in sorted(by_task[m].items())
+        }
 
-    out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.dit_persistent).rstrip("/")), "compare_vs_molmobot.json")
+    out = args.out or os.path.join(
+        os.path.dirname(os.path.abspath(args.dit_persistent).rstrip("/")), "compare_vs_molmobot.json"
+    )
     with open(out, "w") as f:
         json.dump(report, f, indent=2, ensure_ascii=False)
     print(f"\nwrote {out}")

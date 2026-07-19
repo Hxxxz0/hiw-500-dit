@@ -1,31 +1,19 @@
-# hiw500-dit environment — `source env.sh`
-# Alibaba Cloud DSW: pip+venv, Aliyun mirrors, cu128. Independent venv from molmoact2.
+# Source this file from any checkout location: `source env.sh`.
 
-# ---- pip mirrors (DSW) ----
-export PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-export PIP_EXTRA_INDEX_URL=https://mirrors.aliyun.com/pytorch-wheels/cu128
-export PIP_TRUSTED_HOST=mirrors.aliyun.com
-unset PIP_CONSTRAINT 2>/dev/null || true
+HIW_PROJECT="${HIW_PROJECT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+export HIW_PROJECT
+export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
+export LEROBOT_VIDEO_BACKEND="${LEROBOT_VIDEO_BACKEND:-pyav}"
 
-# ---- HF mirror + cache (CLIP weights) ----
-export HF_ENDPOINT=https://hf-mirror.com
-export HF_HUB_ENABLE_HF_TRANSFER=1
-export HF_HOME=${HF_HOME:-/mnt/workspace/Jensen/cache/huggingface}
+# Data is intentionally not guessed. Set these before commands that need it.
+export MA2_ROOT="${MA2_ROOT:-}"
+export HIW500_LEROBOT_ROOT="${HIW500_LEROBOT_ROOT:-}"
+export HIW_SIDECAR_DIR="${HIW_SIDECAR_DIR:-$HIW_PROJECT/artifacts/lang_sidecar}"
+export HIW_SPLIT="${HIW_SPLIT:-$HIW_PROJECT/artifacts/split/train_val_split.json}"
 
-# ---- lerobot ----
-export LEROBOT_VIDEO_BACKEND=pyav
-
-# ---- data / artifacts ----
-export HIW_PROJECT=/mnt/workspace/Jensen/project/hiw500-dit
-export MA2_ROOT=/mnt/workspace/Jensen/dataset/HIW-500-MA2
-export SRC_ROOT=/mnt/data/oss/Jensen/dataset/HIW-500-LeRobot
-export HIW_SIDECAR_DIR=$HIW_PROJECT/artifacts/lang_sidecar
-export HIW_SPLIT=$HIW_PROJECT/artifacts/split/train_val_split.json
-
-# ---- activate venv ----
 if [ -f "$HIW_PROJECT/.venv/bin/activate" ]; then
   # shellcheck disable=SC1091
   source "$HIW_PROJECT/.venv/bin/activate"
 fi
 
-echo "hiw500-dit env ready | MA2_ROOT=$MA2_ROOT | sidecar=$HIW_SIDECAR_DIR"
+echo "hiw500-dit env ready | project=$HIW_PROJECT | MA2_ROOT=${MA2_ROOT:-<unset>}"

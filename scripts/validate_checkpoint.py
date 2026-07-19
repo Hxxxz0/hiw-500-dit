@@ -28,17 +28,15 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-MA2_ROOT = os.environ.get("MA2_ROOT", "/mnt/workspace/Jensen/dataset/HIW-500-MA2")
-SIDECAR_DIR = os.environ.get("HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar"))
-SPLIT = os.environ.get("HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json"))
+MA2_ROOT = os.environ.get("MA2_ROOT", "")
+SIDECAR_DIR = os.environ.get(
+    "HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar")
+)
+SPLIT = os.environ.get(
+    "HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json")
+)
 
 BLOCKS = {"base": (0, 7), "left_arm": (7, 13), "right_arm": (13, 19), "gripper": (19, 21)}
-
-
-def _minmax_unnorm(x_norm: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-    # lerobot MIN_MAX maps to [-1, 1]: x_norm = 2*(x-lo)/(hi-lo) - 1
-    span = np.where((hi - lo) > 1e-8, hi - lo, 1.0)
-    return (x_norm + 1.0) * 0.5 * span + lo
 
 
 def main() -> None:
@@ -48,16 +46,26 @@ def main() -> None:
     ap.add_argument("--max-batches", type=int, default=50)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--num-workers", type=int, default=6)
-    ap.add_argument("--role", default="val", choices=["val", "train"],
-                    help="which split to evaluate on (train = check if the model has learned/memorized)")
+    ap.add_argument(
+        "--role",
+        default="val",
+        choices=["val", "train"],
+        help="which split to evaluate on (train = check if the model has learned/memorized)",
+    )
     ap.add_argument("--val-episodes", type=int, default=0, help="cap #episodes (0=all)")
-    ap.add_argument("--shuffle", type=int, default=1,
-                    help="1=shuffle frames (representative across episodes); 0=sequential "
-                         "(WARNING: sequential + few batches only scores the start of the first "
-                         "episode -> biased, unrepresentative error)")
+    ap.add_argument(
+        "--shuffle",
+        type=int,
+        default=1,
+        help="1=shuffle frames (representative across episodes); 0=sequential "
+        "(WARNING: sequential + few batches only scores the start of the first "
+        "episode -> biased, unrepresentative error)",
+    )
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default=None, help="write metrics json here")
     args = ap.parse_args()
+    if not MA2_ROOT:
+        ap.error("set MA2_ROOT to the prepared HIW-500-MA2 dataset")
 
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
@@ -84,30 +92,37 @@ def main() -> None:
 
     meta = LeRobotDatasetMetadata("HIW-500-MA2", root=MA2_ROOT)
     dts = resolve_delta_timestamps(cfg_policy, meta)
-    val_ds = LeRobotDataset("HIW-500-MA2", root=MA2_ROOT, episodes=val_eps,
-                            delta_timestamps=dts, video_backend="pyav", tolerance_s=0.02)
+    val_ds = LeRobotDataset(
+        "HIW-500-MA2",
+        root=MA2_ROOT,
+        episodes=val_eps,
+        delta_timestamps=dts,
+        video_backend="pyav",
+        tolerance_s=0.02,
+    )
     install_language_conditioning(val_ds, sidecar_dir=SIDECAR_DIR, mode=args.mode, subtask_dropout=0.0)
 
     policy = make_policy(cfg=cfg_policy, ds_meta=val_ds.meta)
     policy.eval()
     pre, post = make_pre_post_processors(
-        policy_cfg=cfg_policy, pretrained_path=ckpt,
+        policy_cfg=cfg_policy,
+        pretrained_path=ckpt,
         preprocessor_overrides={"device_processor": {"device": device}},
     )
 
     n_obs = cfg_policy.n_obs_steps
     n_act = cfg_policy.n_action_steps
     start = n_obs - 1
-    act_stats = val_ds.meta.stats["action"]
-    lo = np.asarray(act_stats["min"], np.float32)
-    hi = np.asarray(act_stats["max"], np.float32)
-
     sidecar = LangSidecar.load(SIDECAR_DIR)
 
     gen = torch.Generator().manual_seed(args.seed)
     loader = torch.utils.data.DataLoader(
-        val_ds, batch_size=args.batch_size, num_workers=args.num_workers,
-        shuffle=bool(args.shuffle), generator=gen, pin_memory=(device == "cuda"),
+        val_ds,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        shuffle=bool(args.shuffle),
+        generator=gen,
+        pin_memory=(device == "cuda"),
     )
 
     agg = collections.defaultdict(float)
@@ -125,33 +140,33 @@ def main() -> None:
         eps = batch["episode_index"].flatten().tolist()
         tss = batch["timestamp"].flatten().tolist()
 
+        gt_physical = batch[ACTION].detach().clone()
         pb = pre(batch)
         with torch.no_grad():
             loss, _ = policy.forward(dict(pb))
             losses.append(float(loss))
             pred = policy._generate_actions(policy._prepare_batch(dict(pb)))  # (B, n_act, 21) normalized
-        gt = pb[ACTION][:, start:start + n_act]                                # (B, n_act, 21) normalized
+        physical_pred = post(pred)
+        pp = physical_pred.detach().float().cpu().numpy()
+        gp = gt_physical[:, start : start + n_act].float().cpu().numpy()
+        err = np.abs(pp - gp)  # (B, n_act, 21)
 
-        pn = pred.detach().float().cpu().numpy()
-        gn = gt.detach().float().cpu().numpy()
-        pp = _minmax_unnorm(pn, lo, hi)
-        gp = _minmax_unnorm(gn, lo, hi)
-        err = np.abs(pp - gp)                     # (B, n_act, 21)
-
-        agg["mse"] += float(((pp - gp) ** 2).mean()) * len(pn)
-        agg["l1"] += float(err.mean()) * len(pn)
+        agg["mse"] += float(((pp - gp) ** 2).mean()) * len(pp)
+        agg["l1"] += float(err.mean()) * len(pp)
         for name, (a, b) in BLOCKS.items():
-            agg[f"l1_{name}"] += float(err[:, :, a:b].mean()) * len(pn)
+            agg[f"l1_{name}"] += float(err[:, :, a:b].mean()) * len(pp)
         # jerk = 2nd diff along time of the predicted chunk
-        agg["jerk"] += float(np.abs(np.diff(pp, n=2, axis=1)).mean()) * len(pn)
-        n_seen += len(pn)
+        agg["jerk"] += float(np.abs(np.diff(pp, n=2, axis=1)).mean()) * len(pp)
+        n_seen += len(pp)
 
-        per_sample = err.mean(axis=(1, 2))       # (B,)
+        per_sample = err.mean(axis=(1, 2))  # (B,)
         for i, ep in enumerate(eps):
             g = sidecar.global_task.get(int(ep), "?")
             sub = frame_contents([tss[i]], sidecar.timeline.get(int(ep), []), g)[0]
-            by_global[g][0] += float(per_sample[i]); by_global[g][1] += 1
-            by_subtask[sub][0] += float(per_sample[i]); by_subtask[sub][1] += 1
+            by_global[g][0] += float(per_sample[i])
+            by_global[g][1] += 1
+            by_subtask[sub][0] += float(per_sample[i])
+            by_subtask[sub][1] += 1
 
     report = {
         "checkpoint": ckpt,
@@ -164,7 +179,9 @@ def main() -> None:
         "jerk_phys": agg["jerk"] / max(n_seen, 1),
         **{f"l1_{k}": agg[f"l1_{k}"] / max(n_seen, 1) for k in BLOCKS},
         "by_global_task": {g: v[0] / max(v[1], 1) for g, v in sorted(by_global.items())},
-        "by_current_subtask": {s: v[0] / max(v[1], 1) for s, v in sorted(by_subtask.items(), key=lambda kv: -kv[1][1])[:25]},
+        "by_current_subtask": {
+            s: v[0] / max(v[1], 1) for s, v in sorted(by_subtask.items(), key=lambda kv: -kv[1][1])[:25]
+        },
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     out = args.out or os.path.join(os.path.dirname(ckpt.rstrip("/")), "val_metrics.json")

@@ -30,6 +30,20 @@ CAMERA_ORDER = (
 REPO_ID = "HIW-500-MA2"
 
 
+def _returned_dataset_position(ds, requested_position: int, item: dict, radius: int = 8) -> int:
+    """Resolve a returned global frame id back to this episode subset's row position."""
+    source_index = int(np.asarray(item["index"]).reshape(-1)[0])
+    start = max(0, requested_position - radius)
+    stop = min(len(ds), requested_position + radius + 1)
+    for position in range(start, stop):
+        candidate_index = int(np.asarray(ds.hf_dataset[position]["index"]).reshape(-1)[0])
+        if candidate_index == source_index:
+            return position
+    raise RuntimeError(
+        f"returned frame index {source_index} was not found near subset position {requested_position}"
+    )
+
+
 @dataclass
 class RawFrame:
     """One recorded frame: model-ready observation + render-ready cameras + GT + language."""
@@ -107,8 +121,12 @@ def iter_frames(
         # The wrapper remaps observation.state -> 21-D WBC, but the sim's faithful GT replay
         # needs the recorded 14 arm joint angles. Read the raw 29-D observation.state from the
         # underlying hf_dataset (a stored column, no video decode) — ARM_SLICE = [15:29], matching
-        # hiw500.config (STATE_DIM=29, left 7 + right 7). Same episode-relative index as ds[i].
-        raw_state = np.asarray(ds.hf_dataset[i]["observation.state"], dtype=np.float32).reshape(-1)
+        # hiw500.config (STATE_DIM=29, left 7 + right 7). The returned ``index`` is a global
+        # frame id, so resolve it back to a local row near ``i`` after any neighbor retry.
+        returned_position = _returned_dataset_position(ds, i, item)
+        raw_state = np.asarray(
+            ds.hf_dataset[returned_position]["observation.state"], dtype=np.float32
+        ).reshape(-1)
         arm_joints = raw_state[15:29].copy()
 
         ep = int(np.asarray(item["episode_index"]).reshape(-1)[0])

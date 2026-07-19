@@ -110,10 +110,10 @@ def _n_tokens(text: str, tokenizer) -> int:
 class LangSidecar:
     """Loaded sidecar: episode -> global task (+ timeline for Phase 3)."""
 
-    global_task: dict            # episode_index(int) -> global task str
-    timeline: dict               # episode_index(int) -> list[(timestamp, subtask)]
-    subtask_vocab: list          # ordered list[str] (Phase-3 classifier target space)
-    subtask_to_idx: dict         # subtask str -> index
+    global_task: dict  # episode_index(int) -> global task str
+    timeline: dict  # episode_index(int) -> list[(timestamp, subtask)]
+    subtask_vocab: list  # ordered list[str] (Phase-3 classifier target space)
+    subtask_to_idx: dict  # subtask str -> index
 
     @classmethod
     def load(cls, sidecar_dir: str) -> "LangSidecar":
@@ -122,9 +122,7 @@ class LangSidecar:
         lp_path = os.path.join(sidecar_dir, "episode_lang.parquet")
         vocab_path = os.path.join(sidecar_dir, "subtask_vocab_hiw.json")
         if not os.path.exists(lp_path):
-            raise FileNotFoundError(
-                f"sidecar not found: {lp_path}. Run scripts/build_lang_sidecar.py first."
-            )
+            raise FileNotFoundError(f"sidecar not found: {lp_path}. Run scripts/build_lang_sidecar.py first.")
         df = pd.read_parquet(lp_path)
         global_task, timeline = {}, {}
         for _, r in df.iterrows():

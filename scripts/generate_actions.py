@@ -24,20 +24,17 @@ import sys
 import numpy as np
 import torch
 
+from lerobot_policy_hiw500_dit.open_loop.metrics import DIM_NAMES
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-MA2_ROOT = os.environ.get("MA2_ROOT", "/mnt/workspace/Jensen/dataset/HIW-500-MA2")
-SIDECAR_DIR = os.environ.get("HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar"))
-SPLIT = os.environ.get("HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json"))
-
-DIM_NAMES = (["base_vx", "base_vy", "base_vyaw", "torso_r", "torso_p", "torso_y", "height"]
-             + [f"L_ee{i}" for i in range(6)] + [f"R_ee{i}" for i in range(6)]
-             + ["L_grip", "R_grip"])
-
-
-def _minmax_unnorm(x, lo, hi):
-    span = np.where((hi - lo) > 1e-8, hi - lo, 1.0)
-    return (x + 1.0) * 0.5 * span + lo
+MA2_ROOT = os.environ.get("MA2_ROOT", "")
+SIDECAR_DIR = os.environ.get(
+    "HIW_SIDECAR_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar")
+)
+SPLIT = os.environ.get(
+    "HIW_SPLIT", os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json")
+)
 
 
 def main() -> None:
@@ -49,6 +46,8 @@ def main() -> None:
     ap.add_argument("--max-frames", type=int, default=1500)
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
+    if not MA2_ROOT:
+        ap.error("set MA2_ROOT to the prepared HIW-500-MA2 dataset")
 
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
@@ -71,24 +70,27 @@ def main() -> None:
     cfg_policy.pretrained_path = ckpt
     meta = LeRobotDatasetMetadata("HIW-500-MA2", root=MA2_ROOT)
     dts = resolve_delta_timestamps(cfg_policy, meta)
-    ds = LeRobotDataset("HIW-500-MA2", root=MA2_ROOT, episodes=[ep], delta_timestamps=dts,
-                        video_backend="pyav", tolerance_s=0.02)
+    ds = LeRobotDataset(
+        "HIW-500-MA2",
+        root=MA2_ROOT,
+        episodes=[ep],
+        delta_timestamps=dts,
+        video_backend="pyav",
+        tolerance_s=0.02,
+    )
     install_language_conditioning(ds, sidecar_dir=SIDECAR_DIR, mode=args.mode, subtask_dropout=0.0)
 
     policy = make_policy(cfg=cfg_policy, ds_meta=ds.meta)
     policy.eval()
-    pre, _ = make_pre_post_processors(
-        policy_cfg=cfg_policy, pretrained_path=ckpt,
+    pre, post = make_pre_post_processors(
+        policy_cfg=cfg_policy,
+        pretrained_path=ckpt,
         preprocessor_overrides={"device_processor": {"device": device}},
     )
 
     n_obs, n_act = cfg_policy.n_obs_steps, cfg_policy.n_action_steps
     start = n_obs - 1
     stride = args.stride or n_act
-    act_stats = ds.meta.stats["action"]
-    lo = np.asarray(act_stats["min"], np.float32)
-    hi = np.asarray(act_stats["max"], np.float32)
-
     from torch.utils.data import default_collate
 
     preds, gts = [], []
@@ -99,15 +101,16 @@ def main() -> None:
             if cam in item and item[cam].dtype == torch.uint8:
                 item[cam] = item[cam].to(torch.float32) / 255.0
         batch = default_collate([item])
+        gt_physical = batch[ACTION].detach().clone()
         pb = pre(batch)
         with torch.no_grad():
             pred = policy._generate_actions(policy._prepare_batch(dict(pb)))  # (1,n_act,21) norm
-        gt = pb[ACTION][:, start:start + n_act]                                # (1,n_act,21) norm
-        preds.append(_minmax_unnorm(pred[0].float().cpu().numpy(), lo, hi))
-        gts.append(_minmax_unnorm(gt[0].float().cpu().numpy(), lo, hi))
+        physical_pred = post(pred)
+        preds.append(physical_pred[0].detach().float().cpu().numpy())
+        gts.append(gt_physical[0, start : start + n_act].float().cpu().numpy())
 
-    pred_traj = np.concatenate(preds, axis=0)   # (T,21)
-    gt_traj = np.concatenate(gts, axis=0)       # (T,21)
+    pred_traj = np.concatenate(preds, axis=0)  # (T,21)
+    gt_traj = np.concatenate(gts, axis=0)  # (T,21)
     mse = float(((pred_traj - gt_traj) ** 2).mean())
     l1 = float(np.abs(pred_traj - gt_traj).mean())
     print(f"tiled {len(preds)} chunks -> {pred_traj.shape[0]} frames  MSE={mse:.5f}  L1={l1:.5f}")
@@ -118,6 +121,7 @@ def main() -> None:
 
     try:
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 

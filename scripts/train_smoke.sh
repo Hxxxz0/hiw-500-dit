@@ -10,12 +10,18 @@ source env.sh
 export HIW_LANG_MODE=native
 export HIW_SUBTASK_DROPOUT=0.0
 
-GPUS="${GPUS:-2,3}"
-NPROC="${NPROC:-2}"
+GPUS="${GPUS:-0}"
+NPROC="${NPROC:-1}"
 STEPS="${STEPS:-200}"
+: "${MA2_ROOT:?set MA2_ROOT to the prepared HIW-500-MA2 dataset}"
+
+MULTI=()
+if [ "$NPROC" -gt 1 ]; then
+  MULTI=(--multi_gpu)
+fi
 
 echo "[smoke] gpus=$GPUS nproc=$NPROC steps=$STEPS"
-CUDA_VISIBLE_DEVICES="$GPUS" accelerate launch --multi_gpu --num_processes="$NPROC" --mixed_precision=bf16 \
+CUDA_VISIBLE_DEVICES="$GPUS" accelerate launch "${MULTI[@]}" --num_processes="$NPROC" --mixed_precision=bf16 \
   lerobot_policy_hiw500_dit/train.py \
   --policy.type=multi_task_dit --policy.device=cuda --policy.push_to_hub=false \
   --dataset.repo_id=HIW-500-MA2 --dataset.root="$MA2_ROOT" --dataset.video_backend=pyav \

@@ -75,5 +75,7 @@ class OpenLoopRunner:
         processed = self.preprocessor(observation)
         action = self.policy.select_action(processed)
         out = self.postprocessor(action)
-        arr = out.detach().float().cpu().numpy() if torch.is_tensor(out) else np.asarray(out, dtype=np.float32)
+        arr = (
+            out.detach().float().cpu().numpy() if torch.is_tensor(out) else np.asarray(out, dtype=np.float32)
+        )
         return arr.reshape(-1).astype(np.float32)

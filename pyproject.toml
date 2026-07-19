@@ -6,11 +6,34 @@ build-backend = "setuptools.build_meta"
 name = "lerobot_policy_hiw500_dit"
 version = "0.1.0"
 description = "Oracle Persistent-Conditioned Multi-Task DiT on HIW-500 (offline training/validation/action-generation)."
-requires-python = ">=3.12"
-# NOTE: lerobot (allenai fork @24017e96) + torch are installed separately into the same venv
-# (see README / scripts/_install_env.sh). We intentionally do NOT pin them here so this editable
-# install never fights the pre-installed lerobot[multi_task_dit].
-dependencies = []
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.12,<3.13"
+keywords = ["robotics", "lerobot", "diffusion-policy", "hiw-500"]
+dependencies = [
+    "numpy>=2.0,<2.3",
+    "pandas>=2.2,<3",
+    "pyarrow>=16",
+    "av>=14",
+    "matplotlib>=3.7,<4",
+    "pillow>=10",
+    "torch==2.10.0",
+    "torchvision==0.25.0",
+    "torchcodec==0.10.0",
+    "lerobot[multi_task_dit,training] @ git+https://github.com/allenai/lerobot.git@24017e960c39a24fe1b6ea6248522460fa5aa4b3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<9",
+    "ruff>=0.12,<1",
+]
+
+[project.urls]
+Repository = "https://github.com/Hxxxz0/hiw-500-dit"
+Issues = "https://github.com/Hxxxz0/hiw-500-dit/issues"
+Weights = "https://huggingface.co/Hzzzzx0/hiw_dit"
+Controller = "https://github.com/Hxxxz0/HIW-500-controoler"
 
 # Distribution name starts with `lerobot_policy_` so lerobot's register_third_party_plugins()
 # auto-imports the same-named module at `lerobot-train` startup (see import_utils.py:213),
@@ -18,3 +41,10 @@ dependencies = []
 
 [tool.setuptools.packages.find]
 include = ["lerobot_policy_hiw500_dit*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

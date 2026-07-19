@@ -15,8 +15,8 @@ in this dump: we keep the read interface but never synthesise pseudo-events.
 
 Run (project venv):
   scripts/build_lang_sidecar.py \
-    --src /mnt/data/oss/Jensen/dataset/HIW-500-LeRobot \
-    --ma2 /mnt/workspace/Jensen/dataset/HIW-500-MA2 \
+    --src /path/to/HIW-500-LeRobot \
+    --ma2 /path/to/HIW-500-MA2 \
     --workers 12
 """
 
@@ -26,7 +26,6 @@ import argparse
 import glob
 import json
 import os
-import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import numpy as np
@@ -106,16 +105,23 @@ def _timeline_one_file(args):
 # --------------------------------------------------------------------------- #
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default="/mnt/data/oss/Jensen/dataset/HIW-500-LeRobot")
-    ap.add_argument("--ma2", default="/mnt/workspace/Jensen/dataset/HIW-500-MA2")
-    ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar"))
-    ap.add_argument("--split-out", default=os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json"))
+    ap.add_argument("--src", default=os.environ.get("HIW500_LEROBOT_ROOT", ""))
+    ap.add_argument("--ma2", default=os.environ.get("MA2_ROOT", ""))
+    ap.add_argument(
+        "--out", default=os.path.join(os.path.dirname(__file__), "..", "artifacts", "lang_sidecar")
+    )
+    ap.add_argument(
+        "--split-out",
+        default=os.path.join(os.path.dirname(__file__), "..", "artifacts", "split", "train_val_split.json"),
+    )
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--val-frac", type=float, default=0.05)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--limit", type=int, default=0, help="debug: only first N source data files")
     ap.add_argument("--no-token-check", action="store_true")
     args = ap.parse_args()
+    if not args.src or not args.ma2:
+        ap.error("set --src/--ma2 or HIW500_LEROBOT_ROOT/MA2_ROOT")
 
     out_dir = os.path.abspath(args.out)
     os.makedirs(out_dir, exist_ok=True)
@@ -161,9 +167,7 @@ def main() -> None:
         m_len = ma2_len.get(ep)
         s_end = (s_len - 1) / FPS if s_len else float("nan")
         m_end = (m_len - 1) / FPS if m_len else float("nan")
-        aligned = (
-            ep in src_len and ep in ma2_len and s_len == m_len and abs(s_end - m_end) < (1.0 / FPS)
-        )
+        aligned = ep in src_len and ep in ma2_len and s_len == m_len and abs(s_end - m_end) < (1.0 / FPS)
         if not aligned:
             n_mismatch += 1
             if n_mismatch <= 20:
@@ -184,8 +188,11 @@ def main() -> None:
         )
 
     if n_coarse_mismatch:
-        print(f"      NOTE: global_task != coarse task for {n_coarse_mismatch} eps "
-              f"(using persistent t=0 entry as global; non-fatal).", flush=True)
+        print(
+            f"      NOTE: global_task != coarse task for {n_coarse_mismatch} eps "
+            f"(using persistent t=0 entry as global; non-fatal).",
+            flush=True,
+        )
 
     if errors:
         print("\n*** ALIGNMENT FAILED — refusing to write sidecar ***", flush=True)
@@ -208,7 +215,6 @@ def main() -> None:
     if not args.no_token_check:
         print("[5/6] CLIP token-length check (persistent template <= 77) ...", flush=True)
         try:
-            os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
             from transformers import AutoTokenizer
 
             tok = AutoTokenizer.from_pretrained("openai/clip-vit-base-patch16")
@@ -245,8 +251,14 @@ def main() -> None:
     train = sorted(int(x) for x in perm[n_val:])
     with open(os.path.abspath(args.split_out), "w") as f:
         json.dump(
-            dict(seed=args.seed, val_frac=args.val_frac, n_train=len(train), n_val=len(val),
-                 train=train, val=val),
+            dict(
+                seed=args.seed,
+                val_frac=args.val_frac,
+                n_train=len(train),
+                n_val=len(val),
+                train=train,
+                val=val,
+            ),
             f,
         )
     print(f"      wrote {lp_path}  ({len(df)} eps)", flush=True)

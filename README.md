@@ -1,214 +1,201 @@
-# hiw500-dit — Oracle Persistent-Conditioned Multi-Task DiT on HIW-500 (offline)
+# HIW-500 DiT
 
-Trains LeRobot's **Multi-Task DiT** (DiT + CLIP image/text conditioning, diffusion
-action generation) on the full **HIW-500-MA2** dataset (23,743 eps · 40.8M frames ·
-30 fps · 3 cams @ 480×640 · 21-D gear-WBC action). This stage is **offline only**:
-train, checkpoint, resume, validation-set metrics, and offline action generation.
+Oracle persistent-language-conditioned Multi-Task DiT for offline HIW-500
+experiments. The policy consumes three RGB cameras, a 21-D WBC state, and text,
+then predicts a 21-D physical action chunk.
 
-## Method positioning
+Weights: [Hzzzzx0/hiw_dit](https://huggingface.co/Hzzzzx0/hiw_dit)
+Optional MuJoCo/WBC renderer:
+[Hxxxz0/HIW-500-controoler](https://github.com/Hxxxz0/HIW-500-controoler)
 
-**Oracle Persistent-Conditioned Multi-Task DiT.** The current sub-task fed to CLIP
-is taken from the dataset's **ground-truth `language_persistent` timeline** (looked up
-per frame by `episode_index` + `timestamp` from a precomputed sidecar). This is an
-**oracle** language condition — we do **not** claim online hierarchical planning and do
-**not** infer the current sub-task from vision at test time. A **global-task-only
-baseline** is trained under identical settings to quantify whether the persistent
-sub-task condition helps.
+> [!IMPORTANT]
+> This is an offline research policy. Persistent sub-task text is read from the
+> dataset's ground-truth timeline, so it is an **oracle condition**, not an
+> online planner. The repository does not provide real-robot control or safety
+> systems. Evaluate in open loop and simulation before any deployment work.
 
-Text templates (fixed):
-- global baseline: `Task: {global_task}.`
-- persistent (main): `Task: {global_task}. Current step: {active_subtask}.` (~10% sub-task dropout)
+## What is included
 
-`language_events` is empty in this dump: a read interface is kept but it never
-participates in text construction (no synthesised pseudo-events).
+- reproducible environment for the AllenAI LeRobot fork at commit
+  `24017e960c39a24fe1b6ea6248522460fa5aa4b3`;
+- MA2 post-processing for an existing HIW-500 LeRobot v3 export;
+- global-task and persistent-subtask training;
+- checkpoint validation and action generation;
+- deployment-timed open-loop dataset replay;
+- versioned 21-D `sim_bundle` export for the independent controller repository.
 
-## Layout
+The public [BitRobot/HIW-500](https://huggingface.co/datasets/BitRobot/HIW-500)
+release is raw MCAP. This v0.1 release does **not** include the missing raw
+MCAP→LeRobot conversion and therefore does not claim end-to-end reproduction
+from the public raw files.
 
-```
-lerobot_policy_hiw500_dit/     # installable package (distribution name = lerobot_policy_hiw500_dit)
-  train.py                     # custom lerobot-train entry: injects split + language wrapper
-  data/lang_sidecar.py         # sidecar loader + vendored parse_timeline/frame_contents + templates
-  data/language_conditioned_dataset.py  # LeRobotDataset wrapper: 21-D state remap + composed text
-  open_loop/                   # open-loop dataset-replay eval (replay / runner / metrics / render / bundle)
-  policy/                      # Phase-3 (optional) multi_task_dit_hiw subclass (aux heads)
-scripts/
-  build_lang_sidecar.py        # source language_persistent -> sidecar (+ strict alignment) + 95/5 split
-  check_dataset.py             # dataset invariants + wrapper demo
-  train_smoke.sh               # Phase 0 smoke
-  train_global.sh / train_persistent.sh   # Phase 1 / Phase 2 (identical config, only text mode differs)
-  validate_checkpoint.py       # offline val metrics (teacher-forced)
-  generate_actions.py          # offline tiled independent-chunk generation + per-dim pred-vs-GT viz
-  eval_open_loop.py            # open-loop dataset replay -> 2D-lanes MP4 (+ --sim-bundle for the sim renderer)
-  render_sim_comparison.sh     # two-stage: DiT bundle -> G1 humanoid sim mosaic (model vs GT)
-artifacts/lang_sidecar/        # episode_lang.parquet + subtask_vocab_hiw.json
-artifacts/split/               # train_val_split.json (fixed 95/5, seeded)
-```
+## Install
 
-## Setup (Alibaba Cloud DSW — pip + venv, Aliyun mirrors, cu128)
+Tested with Linux, Python 3.12, CUDA 12.8, and PyTorch 2.10.
 
 ```bash
-cd /mnt/workspace/Jensen/project/hiw500-dit
-bash scripts/_install_env.sh          # venv + torch(cu128) + lerobot[multi_task_dit]@24017e96 + CLIP cache
-source env.sh                         # mirrors, HF mirror, MA2_ROOT, sidecar/split paths, activate venv
-pip install -e .                      # installs lerobot_policy_hiw500_dit (import name == distribution name)
-python -c "import lerobot_policy_hiw500_dit; print('registration import OK')"
+git clone https://github.com/Hxxxz0/hiw-500-dit.git
+cd hiw-500-dit
+bash scripts/_install_env.sh
+source env.sh
+python -c "import lerobot_policy_hiw500_dit; print('install OK')"
 ```
 
-## Pipeline (run in order)
+`_install_env.sh` uses the official PyTorch cu128 index. Override
+`TORCH_INDEX_URL` for another supported PyTorch build. The normal
+`pip install -e .` path is also valid when a compatible torch installation is
+already present.
 
-| Step | Command | Expected |
-|---|---|---|
-| 1. registration | `python -c "import lerobot_policy_hiw500_dit"` | imports clean; plugin auto-discovered by lerobot |
-| 2. sidecar | `python scripts/build_lang_sidecar.py` | `episode_lang.parquet` (23,743 rows), `subtask_vocab_hiw.json`, split; **raises on any source↔MA2 misalignment** |
-| 3. dataset check | `python scripts/check_dataset.py` | `DATASET CHECK PASSED` (21-D action/state, 3×480×640, non-empty task, wrapper 21-D state + templates) |
-| 4. smoke (Phase 0) | `bash scripts/train_smoke.sh` | ~200 steps, loss decreasing, no NaN, checkpoint written under `outputs/smoke/` |
-| 5. baseline (Phase 1) | `bash scripts/train_global.sh` | 6-GPU run, `Task: {global}.`, checkpoints under `outputs/global/` |
-| 6. main (Phase 2) | `bash scripts/train_persistent.sh` | same config, `Task: {global}. Current step: {sub}.`, `outputs/persistent/` |
-| 7. validate + gen | `python scripts/validate_checkpoint.py --checkpoint <ckpt> --mode persistent` ; `python scripts/generate_actions.py --checkpoint <ckpt> --mode persistent` | `val_metrics.json` (loss, MSE/L1, per-block, grouped) ; `gen_ep*.npz` + `.png` |
+## Download the preview checkpoint
 
-Config: `diffusion/DDPM (100 train / 10 infer)`, `n_obs_steps=2`, `horizon=32`,
-`n_action_steps=24`, `num_layers=8`, `hidden_dim=512`, `num_heads=8`, `lr=2e-5`,
-`vision_encoder_lr_multiplier=0.1`, `image_resize=[256,256]`, `image_crop=[224,224]`,
-`bf16`. GPUs `{0,2,3,4,5,6}` (avoid GPU7 user / GPU1 busy), `batch_size=16`/GPU →
-effective 96. Milestones (1 epoch ≈ 40.8M/96 ≈ **425k** steps): 10k pipeline · 50k first
-validation · 100k≈0.24 ep · 200k≈0.47 ep · 400k≈0.94 ep.
+```python
+from huggingface_hub import snapshot_download
 
-Resume: `accelerate launch ... lerobot_policy_hiw500_dit/train.py --config_path=outputs/<run>/checkpoints/last/pretrained_model/train_config.json --resume=true` (env vars from the train script must be re-exported).
+checkpoint = snapshot_download(
+    "Hzzzzx0/hiw_dit",
+    revision="v0.1.0-preview-step250000",
+)
+print(checkpoint)
+```
 
-## Notes / gotchas
+The model repository stores `model.safetensors`, policy config, train config,
+and the saved LeRobot pre/postprocessors. Use the saved processors; do not
+reimplement normalization.
 
-- **State selection.** MA2 has `observation.state` (29-D joints) *and* `observation.state.wbc`
-  (21-D). The wrapper remaps the 21-D `.wbc` onto `observation.state` (meta features + stats
-  and per item) so the policy's `robot_state_dim=21` and the normalizer uses 21-D stats.
-- **Split** is episode-level 95/5, fixed in `artifacts/split/train_val_split.json`; Phase 1
-  and Phase 2 use the same split / seed / steps / model — only the text mode differs.
-- **Aux targets** (Phase 3) ride `observation.aux.*` (lerobot's `batch_to_transition` drops
-  arbitrary top-level keys; `observation.`-prefixed keys pass through).
+## Data contract
 
-## Open-loop evaluation (dataset replay) — `scripts/eval_open_loop.py`
+Prepared MA2 data is LeRobot v3 with 30 Hz episodes and:
 
-Feeds **recorded** HIW-500-MA2 observations of one episode to a checkpoint, frame by frame,
-through the **public** path (saved preprocessor → `select_action` → saved postprocessor), and
-compares the predicted 21-D action to the recorded GT. **Predicted actions are never executed**
-(true open loop) — no simulator, no WBC controller, no success-rate metric.
+- `observation.images.head`, `.left_wrist`, `.right_wrist`: RGB 480×640;
+- `observation.state`: 29-D recorded joints;
+- `observation.state.wbc`: 21-D model state;
+- `action`: 21-D physical WBC action;
+- native per-frame `task`: active persistent sub-task.
 
-- **Temporal mode `observation_replay` (deployment-faithful):** `select_action` re-plans every
-  `n_action_steps`=24 frames (0.8 s @ 30 fps) and executes its own chunk tail in between; one
-  physical action per frame, aligned to GT at the **same** frame (**offset 0**). This exposes the
-  real open-loop chunk-staleness cost (arms drift mid-chunk) — expect higher error than the
-  teacher-forced `validate_checkpoint.py` (e.g. 175k: replay L1 ≈ 0.16 on ep15 frames 0–400 vs
-  teacher-forced ≈ 0.04), which is the point.
-- **Language:** oracle persistent timeline (`language_source=oracle_persistent_sidecar` in the
-  manifest) — valid only for this exact aligned replay, **not** online sub-task inference.
-- **Normalization:** the checkpoint's own saved processors (no hand-rolled min-max).
+The 21-D state/action order is:
+
+```text
+[base_vx, base_vy, base_vyaw,
+ torso_roll, torso_pitch, torso_yaw, height,
+ left_ee_xyz, left_ee_rpy, right_ee_xyz, right_ee_rpy,
+ left_gripper_open, right_gripper_open]
+```
+
+EE positions/rotations use the controller's calibrated `torso_link` frame,
+metres, radians, and intrinsic XYZ Euler angles. Grippers are stateless:
+0 closed, 1 open.
+
+### Prepare MA2 from an existing LeRobot export
 
 ```bash
-export MA2_ROOT=/mnt/workspace/Jensen/dataset/HIW-500-MA2 HIW_SIDECAR_DIR=$PWD/artifacts/lang_sidecar \
-       HIW_SPLIT=$PWD/artifacts/split/train_val_split.json HF_HOME=/mnt/workspace/Jensen/cache/huggingface \
-       LEROBOT_VIDEO_BACKEND=pyav
+export HIW500_LEROBOT_ROOT=/path/to/HIW-500-LeRobot
+export MA2_ROOT=/path/to/HIW-500-MA2
+
+python scripts/prepare_ma2/build_ma2.py vocab --src "$HIW500_LEROBOT_ROOT" --dst "$MA2_ROOT"
+python scripts/prepare_ma2/build_ma2.py data  --src "$HIW500_LEROBOT_ROOT" --dst "$MA2_ROOT"
+python scripts/prepare_ma2/build_video.py --src "$HIW500_LEROBOT_ROOT" --dst "$MA2_ROOT"
+python scripts/prepare_ma2/build_meta.py --src "$HIW500_LEROBOT_ROOT" --dst "$MA2_ROOT" --head-cropped
+python scripts/build_lang_sidecar.py --src "$HIW500_LEROBOT_ROOT" --ma2 "$MA2_ROOT"
+python scripts/check_dataset.py
+```
+
+The conversion collapses the original four trigger/squeeze event channels to
+two continuous gripper-open values and assigns the active persistent sub-task
+to every frame. It performs strict source/MA2 episode alignment checks.
+
+## Train and validate
+
+```bash
+source env.sh
+export MA2_ROOT=/path/to/HIW-500-MA2
+
+# Small end-to-end training smoke; override GPUS/NPROC/STEPS as needed.
+GPUS=0 NPROC=1 STEPS=20 bash scripts/train_smoke.sh
+
+# Matched baseline and main experiments.
+GPUS=0,1 NPROC=2 bash scripts/train_global.sh
+GPUS=0,1 NPROC=2 bash scripts/train_persistent.sh
+
+python scripts/validate_checkpoint.py \
+  --checkpoint /path/to/pretrained_model --mode persistent
+```
+
+The persistent prompt is:
+
+```text
+Task: {global_task}. Current step: {active_subtask}.
+```
+
+The global baseline removes the `Current step` suffix. The checked-in split is
+episode-level 95/5 with seed 42.
+
+## Open-loop evaluation
+
+Open-loop replay feeds recorded observations through the public LeRobot path:
+
+```text
+saved preprocessor → policy.select_action → saved postprocessor
+```
+
+The predicted action is never executed; the next observation always comes from
+the dataset. `select_action` retains its two-frame observation queue and 24-step
+action FIFO, so the policy replans every 24 frames.
+
+```bash
 CUDA_VISIBLE_DEVICES=0 python scripts/eval_open_loop.py \
-  --checkpoint outputs/persistent/checkpoints/175000/pretrained_model --episode -1 --frames 0,400
+  --checkpoint /path/to/pretrained_model \
+  --episode -1 --frames 0,400
 ```
 
-Outputs under `outputs/open_loop/<ckpt-slug>/episode-<NNNNNN>/`: `comparison.mp4` (3 recorded
-cameras + status/prompt panel + GT-vs-pred trace lanes per body block, H.264/yuv420p),
-`trajectory.npz`, `metrics.json` (overall / per-block / per-dim L1 & MSE + pred-vs-GT jerk),
-`manifest.json` (contract + provenance), `language.jsonl`. Runs on a spare GPU (`CUDA_VISIBLE_DEVICES=0`)
-so it never touches training GPUs.
+Outputs include aligned trajectories, physical-unit metrics, language, a
+manifest, and an optional comparison MP4. Add `--sim-bundle` to export bundle
+schema v1.
 
-> Distinct from `generate_actions.py`, which tiles **independent teacher-forced** chunks from
-> recorded observations (a static per-dim diagnostic, not a deployment-faithful rollout).
+## MuJoCo comparison
 
-### Sim comparison video (humanoid GT vs model) — `scripts/render_sim_comparison.sh`
-
-The 2D `comparison.mp4` above is numerically faithful but not *intuitive* — you can't see how
-the robot would actually move. This renders the same open-loop rollout as **two side-by-side G1
-humanoids in MuJoCo**, driven **exactly like the reference `openloop_in_scene.py`**:
-
-- **MODEL open-loop** = the model's predicted 21-D action → raw base command + EE-IK arms from
-  the predicted end-effector poses.
-- **GT replay** = the recorded action's raw base command + the **recorded joint angles** (no IK)
-  — so it reproduces the real robot faithfully (walks / leans / arms match the recorded cameras).
-
-Layout matches the reference `openloop_picktrash.mp4` (1920×960 @ dataset fps):
-
-```
-[ MODEL open-loop 3rd-person | GT replay 3rd-person | data: head       ]
-[ data: left wrist           | data: right wrist     | info + running MSE ]
-```
-
-**Two-stage pipeline (two venvs).** DiT inference needs this project's venv; the gear-WBC sim
-needs the separate **HIW-500 venv** (mujoco 3.3.6 + molmo_spaces). They can't be merged, so the
-stages are joined by an on-disk bundle — no cross-venv import, no network server:
-
-- **Stage 1** (`.venv`): `eval_open_loop.py --sim-bundle` writes `sim_bundle/` (`actions.npz` =
-  aligned `pred`/`gt` (N,21) + `gt_arm_joints` (N,14) recorded joints + `cam_head.mp4`/
-  `cam_left_wrist.mp4`/`cam_right_wrist.mp4` + `language.jsonl`).
-- **Stage 2** (HIW-500 `.venv`): `olmo.eval.g1_wbc.render_action_pair --bundle <sim_bundle>`
-  drives two empty-ground gear-WBC G1 worlds and tiles the 2×3 mosaic → `comparison_sim.mp4`
-  (+ `comparison_sim_metrics.npz`).
+Clone and install the controller repository as a sibling, then run:
 
 ```bash
-# one command runs both stages on ONE spare GPU (never GPU7 / training GPUs)
-scripts/render_sim_comparison.sh outputs/persistent/checkpoints/175000/pretrained_model -1 0,400 6
+CONTROLLER_ROOT=../HIW-500-controoler \
+  scripts/render_sim_comparison.sh /path/to/pretrained_model -1 0,400 0
 ```
 
-**Why GT uses recorded joints, not IK.** An earlier version drove *both* worlds by EE-IK from
-the action and looked wrong: the recorded gear-WBC "torso-rpy" dims (3:6) swing large on some
-episodes (ep15 roll goes 0 → ~1.4 → back to ~0.1 rad — real articulated leaning, not drift),
-and IK-ing the action's leading EE target on top of that produced contorted arms even for GT.
-Matching `openloop_in_scene.py` fixes it: GT is posed from the **recorded joint angles**
-(`observation.state[15:29]`), so it is the actual robot — it walks, leans, and its arms match
-the wrist/head cameras. `--freeze-base` (off by default) is available for an upright arms-only
-view when an episode's base motion is distracting.
+Stage 1 exports the versioned bundle in this environment. Stage 2 invokes
+`hiw500-render-bundle` in the controller environment. There are no cross-repo
+Python imports or network services.
 
-**Cross-repo note:** Stage 2 (`render_action_pair.py`) intentionally lives in the MolmoBot
-`olmo/eval/g1_wbc/` package (next to `openloop_in_scene.py`, whose `World`/mosaic helpers +
-`ee_ik.ArmIK` it reuses) because it must import mujoco/molmo_spaces — it can't run in this
-venv. It is a **generic action-pair→sim renderer**: it reads only the bundle and knows nothing
-about the policy, dataset, or any `/act` server. Both robots stay standing on empty ground
-(min_z > 0.5); the info panel reports running **non-gripper** MSE (grippers are binary [0,1],
-excluded to avoid dominating the number).
+## Bundle v1
 
-### Interpreting the result (train vs val — read this before saying "the model looks bad")
+`sim_bundle/actions.npz` contains `schema_version=1`, finite float32
+`pred/gt (N,21)`, `gt_arm_joints (N,14)`, timestamps, frame indices, action
+names, episode/checkpoint identity and replan timing. `bundle_manifest.json`
+documents frame, rotation and gripper conventions. Three camera MP4s and
+`language.jsonl` complete the bundle.
 
-On a **held-out (val) episode** the MODEL arm visibly diverges from GT. This is **not** a
-pipeline bug — it is a **train/val generalization gap concentrated in EE rotation (wrist rpy)**.
-Teacher-forced physical L1:
-
-| ep | split | EE position | EE rotation |
-|---|---|---|---|
-| 0 / 2 / 4 | train | 0.003–0.013 | **0.014–0.080** |
-| 15 | val | 0.065 | **0.361** |
-
-Ruled out as causes: chunk staleness (teacher-forced vs the 24-chunk replay differ only ~14%);
-input/normalization (base + EE position + gripper are near-perfect teacher-forced — a norm bug
-would corrupt those too); angle wrapping (raw L1 ≈ wrap-corrected). The small val *denoising*
-loss (~0.009, normalized, averaged over all dims and noise levels) does not capture the
-sampled-rotation error on unseen episodes. **For an intuitive good-looking demo, render a TRAIN
-episode** — its sim MSE is ~30× lower (ep0 0.006 vs ep15 0.18) and the two humanoids nearly
-overlap. The reference `openloop_picktrash.mp4` looked good for the same reason: its VLA was
-fine-tuned *including* those episodes. Improvement here comes from more training, not a code fix.
+## Development
 
 ```bash
-# a clean-looking demo on a training episode (the model has seen it):
-scripts/render_sim_comparison.sh outputs/persistent/checkpoints/200000/pretrained_model 0 0,400 6
+python -m pip install -e '.[dev]'
+ruff check lerobot_policy_hiw500_dit scripts tests
+pytest -q
 ```
 
-## Status
+CI covers pure contracts and synthetic bundles without requiring HIW-500 or a
+GPU. Release validation additionally runs dataset checks, checkpoint metrics,
+open-loop replay, and controller simulation.
 
-- **Phase 2 (persistent, the main model) is training** — 4-GPU DDP on GPU 1–4, effective batch
-  256, toward `steps=800000`; around step 200k as of 2026-07-18, loss still slowly decreasing.
-  Resume/watchdog: `scripts/resume_persistent_4gpu.sh` / `scripts/_watchdog.sh`.
-- Phase 1 (global baseline) stopped early to focus compute on persistent. Phase 3 (aux) deferred.
-- All eval tooling above is built and verified. Run evals on a **spare GPU (5 or 6)** — never the
-  training GPUs (1–4) or GPU 7 (a user's program). See `CLAUDE.md` for the full operational guide.
+## Limitations
 
-## Future Work (NOT implemented in this stage)
+- Persistent language is oracle ground truth and is unavailable in a real
+  online setting without a separate recognizer/planner.
+- The 250k preview checkpoint is an intermediate training snapshot, not a
+  claimed best or final model.
+- Dataset replay measures action prediction, not task success.
+- The derived MA2 dataset and checkpoints are not committed to GitHub.
+- No network server, real-robot adapter, safety limiter, or emergency stop is
+  included.
 
-Deployment-side lookahead (`use_deploy_lookahead`, predicted-next-subtask injection into
-action conditioning, `select_action(next_subtask=...)`, boundary-gated lookahead), online
-sub-task recognition feeding the policy, an online planner interface, MolmoBot / `g1_wbc`
-adapter, real-robot closed-loop, and any network serving. Phase 3 auxiliary supervision
-(`next_subtask` / `boundary_soon` heads on the fused observation features) is optional and
-only pursued after Phase 1/2 are stable; it never feeds the action model or deployment.
+## License
+
+Code and released DiT weights are Apache-2.0. Dataset and upstream model
+components retain their own terms; see `NOTICE` and the Hugging Face model card.

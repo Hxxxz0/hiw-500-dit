@@ -74,7 +74,8 @@ def _patched_make_dataset(cfg):
         dataset.episodes = set(restrict_eps)  # O(1) membership for the sampler's filter
         logging.info(
             "hiw500-dit: sampler restricted to %d episodes (role=%s, full dataset)",
-            len(restrict_eps), role,
+            len(restrict_eps),
+            role,
         )
     install_language_conditioning(
         dataset,
@@ -84,9 +85,7 @@ def _patched_make_dataset(cfg):
         aux=aux,
         boundary_delta_frames=bdelta,
     )
-    logging.info(
-        "hiw500-dit: language conditioning mode=%s subtask_dropout=%.2f aux=%s", mode, dropout, aux
-    )
+    logging.info("hiw500-dit: language conditioning mode=%s subtask_dropout=%.2f aux=%s", mode, dropout, aux)
     return dataset
 
 

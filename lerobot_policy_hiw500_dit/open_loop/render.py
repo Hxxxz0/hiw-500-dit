@@ -94,8 +94,15 @@ def render_comparison(
 
     fig = plt.figure(figsize=(_FIG_W / _DPI, _FIG_H / _DPI), dpi=_DPI)
     gs = fig.add_gridspec(
-        2, 4, height_ratios=[1.12, 1.0], hspace=0.30, wspace=0.20,
-        left=0.025, right=0.99, top=0.90, bottom=0.07,
+        2,
+        4,
+        height_ratios=[1.12, 1.0],
+        hspace=0.30,
+        wspace=0.20,
+        left=0.025,
+        right=0.99,
+        top=0.90,
+        bottom=0.07,
     )
     cam_axes = [fig.add_subplot(gs[0, j]) for j in range(3)]
     info_ax = fig.add_subplot(gs[0, 3])
