@@ -32,7 +32,7 @@ dev = [
 [project.urls]
 Repository = "https://github.com/Hxxxz0/hiw-500-dit"
 Issues = "https://github.com/Hxxxz0/hiw-500-dit/issues"
-Weights = "https://huggingface.co/Hzzzzx0/hiw_dit"
+Weights = "https://modelscope.cn/models/Hzzzz001/HIW_DIT"
 Controller = "https://github.com/Hxxxz0/HIW-500-controoler"
 
 # Distribution name starts with `lerobot_policy_` so lerobot's register_third_party_plugins()

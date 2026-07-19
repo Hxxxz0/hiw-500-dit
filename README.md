@@ -4,7 +4,7 @@ Oracle persistent-language-conditioned Multi-Task DiT for offline HIW-500
 experiments. The policy consumes three RGB cameras, a 21-D WBC state, and text,
 then predicts a 21-D physical action chunk.
 
-Weights: [Hzzzzx0/hiw_dit](https://huggingface.co/Hzzzzx0/hiw_dit)
+Weights: [Hzzzz001/HIW_DIT](https://modelscope.cn/models/Hzzzz001/HIW_DIT)
 Optional MuJoCo/WBC renderer:
 [Hxxxz0/HIW-500-controoler](https://github.com/Hxxxz0/HIW-500-controoler)
 
@@ -48,11 +48,13 @@ already present.
 
 ## Download the preview checkpoint
 
+Install the ModelScope downloader with `python -m pip install modelscope`, then:
+
 ```python
-from huggingface_hub import snapshot_download
+from modelscope import snapshot_download
 
 checkpoint = snapshot_download(
-    "Hzzzzx0/hiw_dit",
+    "Hzzzz001/HIW_DIT",
     revision="v0.1.0-preview-step250000",
 )
 print(checkpoint)

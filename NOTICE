@@ -7,7 +7,7 @@ Apache License 2.0.
 
 The policy architecture uses the OpenAI CLIP ViT-B/16 image and text encoder.
 The released checkpoint contains fine-tuned parameters initialized from that
-model; its origin and applicable terms are identified in the Hugging Face model
+model; its origin and applicable terms are identified in the ModelScope model
 card.
 
 HIW-500 data is maintained by BitRobot and is not distributed in this GitHub
