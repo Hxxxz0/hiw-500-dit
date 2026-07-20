@@ -55,7 +55,7 @@ from modelscope import snapshot_download
 
 checkpoint = snapshot_download(
     "Hzzzz001/HIW_DIT",
-    revision="v0.1.0-preview-step250000",
+    revision="v0.1.0-preview-step275000",
 )
 print(checkpoint)
 ```
@@ -190,7 +190,7 @@ open-loop replay, and controller simulation.
 
 - Persistent language is oracle ground truth and is unavailable in a real
   online setting without a separate recognizer/planner.
-- The 250k preview checkpoint is an intermediate training snapshot, not a
+- The 275k preview checkpoint is an intermediate training snapshot, not a
   claimed best or final model.
 - Dataset replay measures action prediction, not task success.
 - The derived MA2 dataset and checkpoints are not committed to GitHub.
